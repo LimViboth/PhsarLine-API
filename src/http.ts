@@ -4,7 +4,6 @@ import type { ZodType } from "zod"
 import { isProd } from "./config.ts"
 import { HttpError } from "./services/orders.ts"
 
-/** Parse + validate untrusted input, turning failures into a 400 with a readable message. */
 export function parse<T>(schema: ZodType<T>, data: unknown): T {
   const result = schema.safeParse(data)
   if (!result.success) {
@@ -23,7 +22,6 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
   res.status(500).json({ error: isProd ? "Something went wrong." : String(err?.message ?? err) })
 }
 
-/** The shop id of the signed-in seller (routes are mounted behind requireRole("seller")). */
 export const sellerIdOf = (req: { user?: { sellerId: number | null } }) => {
   if (!req.user?.sellerId) throw new HttpError(403, "No shop is linked to this account.")
   return req.user.sellerId

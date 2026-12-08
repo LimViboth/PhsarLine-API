@@ -27,7 +27,6 @@ sellerRouter.use("/logistics", logisticsRouter)
 
 const pct = (cur: number, prev: number) => (prev === 0 ? null : Math.round(((cur - prev) / prev) * 1000) / 10)
 
-/** Paid revenue per day for the last 7 days (oldest first), in Cambodia time. */
 const dailyRevenue = (sellerId: number) =>
   query<{ date: string; value: number }>(
     `SELECT d::date AS date, COALESCE(SUM(o.total), 0) AS value
@@ -82,8 +81,6 @@ sellerRouter.get("/dashboard", async (req, res) => {
   })
 })
 
-/* -------------------------------- Orders -------------------------------- */
-
 sellerRouter.get("/orders", async (req, res) => {
   const status = parse(
     z.enum(["pending", "confirmed", "shipping", "delivered", "cancelled"]).optional(),
@@ -96,8 +93,6 @@ sellerRouter.patch("/orders/:id/status", async (req, res) => {
   const { status } = parse(z.object({ status: z.enum(["confirmed", "cancelled"]) }), req.body)
   res.json(await updateOrderStatus(sid(req), idParam(req.params.id), status))
 })
-
-/* ------------------------------- Products ------------------------------- */
 
 const productFields = {
   name: z.string().trim().min(1).max(120),
@@ -181,7 +176,6 @@ sellerRouter.patch("/products/:id", async (req, res) => {
     const owned = await db.query("SELECT 1 FROM products WHERE id = $1 AND seller_id = $2 FOR UPDATE", [id, sellerId])
     if (owned.rowCount === 0) throw new HttpError(404, "Product not found.")
 
-    // Column names are a fixed allow-list; only the values come from the request.
     const cols: [string, unknown][] = [
       ["name", body.name], ["category", body.category], ["description", body.description],
       ["price", body.price], ["cost", body.cost], ["active", body.active],
@@ -213,7 +207,6 @@ sellerRouter.patch("/products/:id", async (req, res) => {
   res.json(await queryOne(`${LIST_PRODUCTS} WHERE p.id = $1`, [id]))
 })
 
-// Product photo: the browser sends the (already resized) image as the raw request body.
 sellerRouter.put("/products/:id/image", imageBody, async (req, res) => {
   const id = idParam(req.params.id)
   const buf: unknown = req.body
@@ -240,7 +233,6 @@ sellerRouter.delete("/products/:id/image", async (req, res) => {
   res.json(await queryOne(`${LIST_PRODUCTS} WHERE p.id = $1`, [id]))
 })
 
-// Products that have been ordered or purchased keep their history; those can only be unlisted.
 sellerRouter.delete("/products/:id", async (req, res) => {
   const id = idParam(req.params.id)
   const used = await queryOne(
@@ -255,7 +247,6 @@ sellerRouter.delete("/products/:id", async (req, res) => {
   res.json({ ok: true })
 })
 
-// Stock ledger: every sale, cancellation, purchase receipt and manual adjustment.
 sellerRouter.get("/stock-movements", async (req, res) => {
   res.json(
     await query(
@@ -266,8 +257,6 @@ sellerRouter.get("/stock-movements", async (req, res) => {
     )
   )
 })
-
-/* -------------------------------- Reports -------------------------------- */
 
 sellerRouter.get("/reports", async (req, res) => {
   const sellerId = sid(req)
@@ -305,8 +294,6 @@ sellerRouter.get("/reports", async (req, res) => {
   })
 })
 
-/* --------------------------- Billing & Telegram --------------------------- */
-
 sellerRouter.get("/invoices", async (req, res) => {
   res.json(
     await query(
@@ -317,7 +304,6 @@ sellerRouter.get("/invoices", async (req, res) => {
   )
 })
 
-// Step 12: the seller pays the monthly Phsaline charge via KHQR.
 sellerRouter.post("/invoices/:id/pay", async (req, res) => {
   const sellerId = sid(req)
   const invoice = await queryOne<{ id: number; amount: number; status: string }>(
@@ -327,7 +313,6 @@ sellerRouter.post("/invoices/:id/pay", async (req, res) => {
   if (!invoice) throw new HttpError(404, "Invoice not found.")
   if (invoice.status === "paid") throw new HttpError(409, "This invoice is already paid.")
 
-  // Retire any earlier QR so only the newest one can be paid.
   await query("UPDATE payments SET state = 'failed' WHERE invoice_id = $1 AND state = 'pending'", [invoice.id])
   const reference = newPaymentReference()
   const charge = await createKhqrCharge({ reference, amount: invoice.amount })
@@ -369,14 +354,10 @@ sellerRouter.get("/shop", async (req, res) => {
   res.json({
     ...shop,
     shopUrl: `${config.FRONTEND_URL}/shop/${shop!.slug}`,
-    // The store's own bot: customers chat with it, and the owner links their chat to it for alerts.
     customerBotLink: bot ? `https://t.me/${bot}` : null,
     sellerLinkUrl: bot ? `https://t.me/${bot}?start=link_${shop!.linkCode}` : null,
   })
 })
 
-// Shop logo: shown on the storefront and pushed to the store's Telegram bot as its picture.
 sellerRouter.put("/logo", imageBody, async (req, res) => res.json(await saveLogo(sid(req), req.body)))
 sellerRouter.delete("/logo", async (req, res) => res.json(await saveLogo(sid(req), null)))
-
-// Bot setup (token, connect/disconnect) is admin-only: see PUT/DELETE /api/admin/sellers/:id/bot.

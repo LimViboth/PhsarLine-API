@@ -2,11 +2,10 @@ import pg from "pg"
 
 import { config } from "./config.ts"
 
-// NUMERIC (1700) -> number, BIGINT (20) -> number. Safe at this app's scale.
-pg.types.setTypeParser(1700, (v) => parseFloat(v))
-pg.types.setTypeParser(20, (v) => parseInt(v, 10))
+pg.types.setTypeParser(pg.types.builtins.NUMERIC, (v) => parseFloat(v))
+pg.types.setTypeParser(pg.types.builtins.INT8, (v) => parseInt(v, 10))
 // DATE (1082) stays a plain "YYYY-MM-DD" string instead of a timezone-shifted JS Date.
-pg.types.setTypeParser(1082, (v) => v)
+pg.types.setTypeParser(pg.types.builtins.DATE, (v) => v)
 
 export const pool = new pg.Pool({ connectionString: config.DATABASE_URL })
 

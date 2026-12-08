@@ -7,7 +7,6 @@ import { idParam, parse, sellerIdOf } from "../http.ts"
 import { query, queryOne, tx } from "../db.ts"
 import { applyOrderStatus, HttpError } from "../services/orders.ts"
 
-/** Logistics: couriers and shipments. Mounted at /api/seller/logistics (seller-only). */
 export const logisticsRouter = Router()
 
 const optText = (max: number) =>
@@ -17,8 +16,6 @@ const optText = (max: number) =>
     .max(max)
     .optional()
     .transform((v) => v || null)
-
-/* -------------------------------- Couriers -------------------------------- */
 
 const COURIER_COLUMNS = `id, name, phone, kind, active,
   (SELECT COUNT(*) FROM shipments s WHERE s.courier_id = couriers.id AND s.status IN ('assigned', 'picked_up', 'in_transit'))::int AS "openShipments"`
@@ -57,8 +54,6 @@ logisticsRouter.patch("/couriers/:id", async (req, res) => {
   res.json(row)
 })
 
-/* -------------------------------- Shipments -------------------------------- */
-
 const SHIPMENT_SELECT = `
   SELECT sh.id, sh.status, sh.tracking_code AS "trackingCode", sh.cod_amount AS "codAmount", sh.note,
          sh.created_at AS "createdAt", sh.updated_at AS "updatedAt",
@@ -76,7 +71,6 @@ logisticsRouter.get("/shipments", async (req, res) => {
   res.json(await query(`${SHIPMENT_SELECT} WHERE sh.seller_id = $1 ORDER BY sh.updated_at DESC LIMIT 200`, [sellerIdOf(req)]))
 })
 
-// Confirmed orders that still need a delivery arranged.
 logisticsRouter.get("/ready", async (req, res) => {
   res.json(
     await query(
@@ -98,7 +92,6 @@ async function assertCourier(db: PoolClient, sellerId: number, courierId: number
   if (r.rowCount === 0) throw new HttpError(400, "Choose an active courier.")
 }
 
-// Arrange delivery: creates the shipment and moves the order to "shipping".
 logisticsRouter.post("/shipments", async (req, res) => {
   const sellerId = sellerIdOf(req)
   const b = parse(
@@ -122,7 +115,6 @@ logisticsRouter.post("/shipments", async (req, res) => {
     const existing = await db.query("SELECT 1 FROM shipments WHERE order_id = $1", [b.orderId])
     if (existing.rowCount) throw new HttpError(409, "This order already has a shipment.")
 
-    // The courier only collects cash for unpaid COD orders.
     const cod = order.payment_method === "cod" && order.payment_status === "unpaid" ? order.total : 0
     const { rows: s } = await db.query<{ id: number }>(
       `INSERT INTO shipments (order_id, seller_id, courier_id, tracking_code, cod_amount, note)
@@ -140,7 +132,7 @@ const FLOW: Record<string, string[]> = {
   assigned: ["picked_up", "failed"],
   picked_up: ["in_transit", "failed"],
   in_transit: ["delivered", "failed"],
-  failed: ["assigned"], // retry, optionally with a different courier
+  failed: ["assigned"],
   delivered: [],
   cancelled: [],
 }
@@ -172,7 +164,6 @@ logisticsRouter.patch("/shipments/:id/status", async (req, res) => {
     }
     await db.query("UPDATE shipments SET status = $1, updated_at = now() WHERE id = $2", [b.status, id])
     await db.query("INSERT INTO shipment_events (shipment_id, status, note) VALUES ($1,$2,$3)", [id, b.status, b.note])
-    // Drop-off completes the order (and settles COD cash).
     if (b.status === "delivered") await applyOrderStatus(db, sellerId, sh.order_id, "delivered")
   })
   res.json(await queryOne(`${SHIPMENT_SELECT} WHERE sh.id = $1`, [id]))

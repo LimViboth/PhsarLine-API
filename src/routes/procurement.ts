@@ -6,7 +6,6 @@ import { query, queryOne, tx } from "../db.ts"
 import { recordMovement } from "../services/inventory.ts"
 import { HttpError } from "../services/orders.ts"
 
-/** Procurement: suppliers and purchase orders. Mounted at /api/seller/procurement (seller-only). */
 export const procurementRouter = Router()
 
 const optText = (max: number) =>
@@ -25,8 +24,6 @@ const supplierSchema = z.object({
   address: optText(300),
   notes: optText(1000),
 })
-
-/* -------------------------------- Suppliers -------------------------------- */
 
 const SUPPLIER_COLUMNS = `id, name, contact_name AS "contactName", phone, email, address, notes, active,
   (SELECT COUNT(*) FROM purchase_orders po WHERE po.supplier_id = suppliers.id)::int AS "orderCount"`
@@ -51,7 +48,6 @@ procurementRouter.patch("/suppliers/:id", async (req, res) => {
     ["name", b.name], ["contact_name", b.contactName], ["phone", b.phone], ["email", b.email],
     ["address", b.address], ["notes", b.notes], ["active", b.active],
   ]
-  // Optional fields that were not sent are `undefined` (kept); sent-but-empty become null (cleared).
   const set = cols.filter(([, v]) => v !== undefined)
   if (set.length === 0) throw new HttpError(400, "Nothing to update.")
   const row = await queryOne(
@@ -62,8 +58,6 @@ procurementRouter.patch("/suppliers/:id", async (req, res) => {
   if (!row) throw new HttpError(404, "Supplier not found.")
   res.json(row)
 })
-
-/* ----------------------------- Purchase orders ----------------------------- */
 
 const PO_SELECT = `
   SELECT po.id, po.code, po.status, po.supplier_id AS "supplierId", s.name AS supplier,
@@ -160,7 +154,6 @@ procurementRouter.patch("/orders/:id/status", async (req, res) => {
     if (!PO_NEXT[po.status].includes(status)) throw new HttpError(409, `Cannot move a ${po.status} purchase order to ${status}.`)
 
     if (status === "received") {
-      // Stock comes in, the ledger records it, and each product's cost updates to what we just paid.
       const { rows: items } = await db.query<{ product_id: number; quantity: number; unit_cost: number }>(
         "SELECT product_id, quantity, unit_cost FROM purchase_order_items WHERE po_id = $1 ORDER BY product_id",
         [poId]
@@ -182,7 +175,6 @@ procurementRouter.patch("/orders/:id/status", async (req, res) => {
   res.json(await queryOne(`${PO_SELECT} WHERE po.id = $1`, [poId]))
 })
 
-// Drafts that were never sent can simply be deleted.
 procurementRouter.delete("/orders/:id", async (req, res) => {
   const gone = await queryOne(
     "DELETE FROM purchase_orders WHERE id = $1 AND seller_id = $2 AND status = 'draft' RETURNING id",

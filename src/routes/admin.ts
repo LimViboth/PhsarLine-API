@@ -5,6 +5,7 @@ import { z } from "zod"
 
 import { requireRole } from "../auth.ts"
 import { query, queryOne, tx } from "../db.ts"
+import { isUniqueViolation } from "../errors.ts"
 import { idParam, parse } from "../http.ts"
 import { HttpError } from "../services/orders.ts"
 import { getSettings, saveSettings } from "../services/settings.ts"
@@ -71,9 +72,6 @@ adminRouter.get("/overview", async (_req, res) => {
   })
 })
 
-/* ------------------------------- Insights -------------------------------- */
-
-// Platform-wide analytics for developers / stakeholders (read-only; every number is computed live).
 adminRouter.get("/insights", async (_req, res) => {
   const day = `(o.created_at AT TIME ZONE '${TZ}')::date`
   const today = `(now() AT TIME ZONE '${TZ}')::date`
@@ -182,8 +180,6 @@ adminRouter.get("/insights", async (_req, res) => {
   })
 })
 
-/* -------------------------------- Sellers -------------------------------- */
-
 adminRouter.get("/sellers", async (_req, res) => {
   res.json(
     await query(
@@ -229,7 +225,6 @@ adminRouter.post("/sellers", async (req, res) => {
         "INSERT INTO users (email, password_hash, name, role) VALUES ($1,$2,$3,'seller') RETURNING id",
         [body.email, hash, body.ownerName]
       )
-      // Find a free slug (krama-house, krama-house-2, ...).
       let slug = base
       for (let n = 2; (await db.query("SELECT 1 FROM sellers WHERE slug = $1", [slug])).rowCount; n++) slug = `${base}-${n}`
       const { rows: s } = await db.query<{ id: number; slug: string }>(
@@ -241,12 +236,11 @@ adminRouter.post("/sellers", async (req, res) => {
     })
     res.status(201).json(seller)
   } catch (err) {
-    if ((err as { code?: string }).code === "23505") throw new HttpError(409, "An account with this email already exists.")
+    if (isUniqueViolation(err)) throw new HttpError(409, "An account with this email already exists.")
     throw err
   }
 })
 
-// Telegram bot setup is done by the platform team, not sellers. The token is never returned.
 adminRouter.put("/sellers/:id/bot", async (req, res) => {
   const { token } = parse(z.object({ token: z.string().trim().min(10).max(200) }), req.body)
   const id = idParam(req.params.id)
@@ -268,11 +262,9 @@ adminRouter.patch("/sellers/:id/status", async (req, res) => {
   const { status } = parse(z.object({ status: z.enum(["pending", "active", "suspended"]) }), req.body)
   const row = await queryOne("UPDATE sellers SET status = $1 WHERE id = $2 RETURNING id, status", [status, idParam(req.params.id)])
   if (!row) throw new HttpError(404, "Seller not found.")
-  await syncBot(idParam(req.params.id)) // suspending a store stops its bot; activating starts it
+  await syncBot(idParam(req.params.id))
   res.json(row)
 })
-
-/* ------------------------------ Payments / config ------------------------------ */
 
 adminRouter.get("/payments", async (_req, res) => {
   res.json(
@@ -307,7 +299,6 @@ adminRouter.put("/config", async (req, res) => {
   res.json(await getSettings())
 })
 
-// Creates this month's invoice for every active seller. Safe to run repeatedly.
 adminRouter.post("/invoices/generate", async (_req, res) => {
   const { standard_fee, invoice_due_day } = await getSettings()
   const created = await query<{ id: number }>(

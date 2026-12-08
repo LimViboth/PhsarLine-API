@@ -5,7 +5,6 @@ import pg from "pg"
 import { config } from "./config.ts"
 import { pool } from "./db.ts"
 
-/** Creates the target database if it doesn't exist yet (connects via the `postgres` maintenance DB). */
 async function ensureDatabase() {
   const url = new URL(config.DATABASE_URL)
   const dbName = decodeURIComponent(url.pathname.slice(1))

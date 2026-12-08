@@ -1,11 +1,6 @@
 import { tx } from "../db.ts"
 import { notifyOrderPaid } from "./telegram.ts"
 
-/**
- * Marks a pending KHQR payment as settled and updates the order / invoice it belongs to.
- * Idempotent: settling an already-settled (or expired) payment returns null and changes nothing.
- * Called by the gateway webhook and by the mock simulate endpoint.
- */
 export async function settlePayment(reference: string) {
   const payment = await tx(async (db) => {
     const { rows } = await db.query<{ id: number; order_id: number | null; invoice_id: number | null }>(

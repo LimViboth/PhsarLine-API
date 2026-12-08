@@ -2,6 +2,7 @@ import { randomInt } from "node:crypto"
 import type { PoolClient } from "pg"
 
 import { query, queryOne, tx } from "../db.ts"
+import { isUniqueViolation } from "../errors.ts"
 import { createKhqrCharge, newPaymentReference } from "./khqr.ts"
 import { getSettings } from "./settings.ts"
 import { notifyNewOrder } from "./telegram.ts"
@@ -15,10 +16,9 @@ export class HttpError extends Error {
   }
 }
 
-const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" // no 0/O/1/I
-// Random (not sequential) so an order code can't be enumerated by guessing neighbours.
+const UNAMBIGUOUS_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 const newOrderCode = () =>
-  "PL-" + Array.from({ length: 6 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join("")
+  "PL-" + Array.from({ length: 6 }, () => UNAMBIGUOUS_CODE_CHARS[randomInt(UNAMBIGUOUS_CODE_CHARS.length)]).join("")
 
 export type NewOrder = {
   shopSlug: string
@@ -46,9 +46,8 @@ export async function createOrder(input: NewOrder) {
         let subtotal = 0
         const lines: { productId: number; name: string; size: string; color: string; quantity: number; unitPrice: number }[] = []
 
-        // Lock rows in a stable order so concurrent checkouts can't deadlock.
-        const sorted = [...input.items].sort((a, b) => a.productId - b.productId)
-        for (const item of sorted) {
+        const itemsInLockOrder = [...input.items].sort((a, b) => a.productId - b.productId)
+        for (const item of itemsInLockOrder) {
           const { rows } = await db.query<{
             name: string
             price: number
@@ -124,8 +123,7 @@ export async function createOrder(input: NewOrder) {
       void notifyNewOrder(result.orderId)
       return { code: result.code, total: result.total, payment: result.payment }
     } catch (err) {
-      // 23505 = unique_violation: the (rare) random order code collided, so retry with a new one.
-      if ((err as { code?: string }).code === "23505" && attempt < 4) continue
+      if (isUniqueViolation(err) && attempt < 4) continue
       throw err
     }
   }
@@ -140,10 +138,34 @@ const NEXT: Record<string, string[]> = {
   cancelled: [],
 }
 
-/**
- * Moves an order to its next status inside an existing transaction. Used by the seller's
- * confirm/cancel actions and by logistics (shipping on dispatch, delivered on drop-off).
- */
+async function unwindCancelledOrder(db: PoolClient, { orderId, sellerId, code }: { orderId: number; sellerId: number; code: string }) {
+  await db.query(
+    `INSERT INTO stock_movements (product_id, seller_id, delta, reason, ref)
+     SELECT oi.product_id, $2, oi.quantity, 'cancel', $3 FROM order_items oi
+      WHERE oi.order_id = $1 AND oi.product_id IS NOT NULL`,
+    [orderId, sellerId, code]
+  )
+  await db.query(
+    `UPDATE inventory i SET quantity = i.quantity + oi.quantity
+       FROM order_items oi WHERE oi.order_id = $1 AND oi.product_id = i.product_id`,
+    [orderId]
+  )
+  await db.query("UPDATE payments SET state = 'failed' WHERE order_id = $1 AND state = 'pending'", [orderId])
+  const { rows: ship } = await db.query<{ id: number }>(
+    `UPDATE shipments SET status = 'cancelled', updated_at = now()
+      WHERE order_id = $1 AND status NOT IN ('delivered', 'cancelled') RETURNING id`,
+    [orderId]
+  )
+  if (ship[0]) {
+    await db.query("INSERT INTO shipment_events (shipment_id, status, note) VALUES ($1, 'cancelled', 'Order cancelled')", [ship[0].id])
+  }
+}
+
+async function collectCashOnDelivery(db: PoolClient, orderId: number) {
+  await db.query("UPDATE payments SET state = 'settled', settled_at = now() WHERE order_id = $1 AND state = 'pending'", [orderId])
+  await db.query("UPDATE orders SET payment_status = 'paid' WHERE id = $1", [orderId])
+}
+
 export async function applyOrderStatus(db: PoolClient, sellerId: number, orderId: number, next: string) {
   const { rows } = await db.query<{
     id: number
@@ -162,34 +184,8 @@ export async function applyOrderStatus(db: PoolClient, sellerId: number, orderId
     throw new HttpError(409, "This order is already paid. Contact support to refund it.")
   }
 
-  if (next === "cancelled") {
-    // Put the stock back (and record it), void any open payment, and stop any delivery in progress.
-    await db.query(
-      `INSERT INTO stock_movements (product_id, seller_id, delta, reason, ref)
-       SELECT oi.product_id, $2, oi.quantity, 'cancel', $3 FROM order_items oi
-        WHERE oi.order_id = $1 AND oi.product_id IS NOT NULL`,
-      [orderId, sellerId, order.code]
-    )
-    await db.query(
-      `UPDATE inventory i SET quantity = i.quantity + oi.quantity
-         FROM order_items oi WHERE oi.order_id = $1 AND oi.product_id = i.product_id`,
-      [orderId]
-    )
-    await db.query("UPDATE payments SET state = 'failed' WHERE order_id = $1 AND state = 'pending'", [orderId])
-    const { rows: ship } = await db.query<{ id: number }>(
-      `UPDATE shipments SET status = 'cancelled', updated_at = now()
-        WHERE order_id = $1 AND status NOT IN ('delivered', 'cancelled') RETURNING id`,
-      [orderId]
-    )
-    if (ship[0]) {
-      await db.query("INSERT INTO shipment_events (shipment_id, status, note) VALUES ($1, 'cancelled', 'Order cancelled')", [ship[0].id])
-    }
-  }
-  if (next === "delivered" && order.payment_method === "cod") {
-    // Courier collected the cash.
-    await db.query("UPDATE payments SET state = 'settled', settled_at = now() WHERE order_id = $1 AND state = 'pending'", [orderId])
-    await db.query("UPDATE orders SET payment_status = 'paid' WHERE id = $1", [orderId])
-  }
+  if (next === "cancelled") await unwindCancelledOrder(db, { orderId, sellerId, code: order.code })
+  if (next === "delivered" && order.payment_method === "cod") await collectCashOnDelivery(db, orderId)
   await db.query("UPDATE orders SET status = $1 WHERE id = $2", [next, orderId])
   return { id: orderId, status: next }
 }
@@ -197,7 +193,6 @@ export async function applyOrderStatus(db: PoolClient, sellerId: number, orderId
 export const updateOrderStatus = (sellerId: number, orderId: number, next: string) =>
   tx((db) => applyOrderStatus(db, sellerId, orderId, next))
 
-/** Orders for a seller, newest first, each with its line items. */
 export async function listOrders(sellerId: number, status?: string, limit = 200) {
   return query(
     `SELECT o.id, o.code, o.customer_name AS customer, o.customer_telegram AS telegram, o.customer_phone AS phone,

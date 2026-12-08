@@ -61,7 +61,6 @@ publicRouter.get("/shops/:slug", async (req, res) => {
   })
 })
 
-// Shop logo. Public for active shops; admins and the owner can also preview a pending/suspended shop's.
 publicRouter.get("/shops/:slug/logo", async (req, res) => {
   const slug = String(req.params.slug)
   if (!slugRe.test(slug)) throw new HttpError(404, "Logo not found.")
@@ -77,7 +76,6 @@ publicRouter.get("/shops/:slug/logo", async (req, res) => {
   res.send(row.data)
 })
 
-// Product photo. Public for listed products in active shops; an owner can also preview their own unlisted ones.
 publicRouter.get("/products/:id/image", async (req, res) => {
   const row = await queryOne<{ data: Buffer; type: string; sellerId: number; listed: boolean }>(
     `SELECT p.image_data AS data, p.image_type AS type, p.seller_id AS "sellerId",
@@ -89,7 +87,6 @@ publicRouter.get("/products/:id/image", async (req, res) => {
   const isOwner = !!row && req.user?.sellerId === row.sellerId
   if (!row || (!row.listed && !isOwner)) throw new HttpError(404, "Image not found.")
   res.set("Content-Type", row.type)
-  // The URL carries a version (?v=), so listed images can be cached hard; unlisted previews never are.
   res.set("Cache-Control", row.listed ? "public, max-age=31536000, immutable" : "private, no-store")
   res.send(row.data)
 })
@@ -129,7 +126,6 @@ const orderSchema = z.object({
     .max(20),
 })
 
-// Step 6/7: place the order. Prices are always taken from the database, never from the client.
 publicRouter.post("/shops/:slug/orders", orderLimiter, async (req, res) => {
   const slug = String(req.params.slug)
   if (!slugRe.test(slug)) throw new HttpError(404, "Shop not found.")
@@ -138,7 +134,6 @@ publicRouter.post("/shops/:slug/orders", orderLimiter, async (req, res) => {
   res.status(201).json(result)
 })
 
-// Public order status, looked up by the unguessable order code. Contains no contact details.
 publicRouter.get("/orders/:code", async (req, res) => {
   const order = await queryOne<{ id: number }>("SELECT id FROM orders WHERE code = $1", [String(req.params.code).toUpperCase()])
   if (!order) throw new HttpError(404, "Order not found.")
@@ -163,9 +158,6 @@ publicRouter.get("/orders/:code", async (req, res) => {
   res.json(full)
 })
 
-/* ------------------------------ KHQR payments ------------------------------ */
-
-// Real gateway callback. Authenticated with a shared secret; settlement is idempotent.
 publicRouter.post("/payments/khqr/webhook", async (req, res) => {
   const expected = Buffer.from(config.KHQR_WEBHOOK_SECRET)
   const given = Buffer.from(String(req.header("x-khqr-signature") ?? ""))
@@ -177,10 +169,9 @@ publicRouter.post("/payments/khqr/webhook", async (req, res) => {
   res.json({ ok: true })
 })
 
-// Development only: pretend the customer scanned the QR and paid.
 publicRouter.post("/payments/:reference/simulate", async (req, res) => {
   if (config.KHQR_MODE !== "mock" || isProd) throw new HttpError(404, "Not found.")
   const settled = await settlePayment(String(req.params.reference))
-  if (!settled) throw new HttpError(409, "This payment is not pending (already paid or expired).")
+  if (!settled) throw new HttpError(409, "This payment is not pending. It was already paid or has expired.")
   res.json({ ok: true })
 })

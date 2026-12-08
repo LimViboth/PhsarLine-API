@@ -5,17 +5,14 @@ import { type BotPhotoResult, syncBotPhoto } from "./telegram.ts"
 
 export type LogoResult = { logoUrl: string | null; bot: BotPhotoResult }
 
-/** Saves (or, with `null`, removes) a store's logo and pushes it to the store's Telegram bot. */
 export async function saveLogo(sellerId: number, body: unknown | null): Promise<LogoResult> {
   if (body !== null) {
-    const buf = body as Buffer
-    // Telegram only accepts JPG profile photos; the browser always sends a JPEG.
-    if (!Buffer.isBuffer(buf) || buf.length === 0 || sniffImageType(buf) !== "image/jpeg") {
+    if (!Buffer.isBuffer(body) || body.length === 0 || sniffImageType(body) !== "image/jpeg") {
       throw new HttpError(400, "Upload the logo as a JPEG image.")
     }
     const row = await queryOne(
       "UPDATE sellers SET logo_data = $2, logo_type = 'image/jpeg', logo_updated_at = now() WHERE id = $1 RETURNING id",
-      [sellerId, buf]
+      [sellerId, body]
     )
     if (!row) throw new HttpError(404, "Shop not found.")
   } else {

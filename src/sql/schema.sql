@@ -1,5 +1,3 @@
--- Phsaline schema (idempotent: safe to run repeatedly)
-
 CREATE TABLE IF NOT EXISTS users (
   id            BIGSERIAL PRIMARY KEY,
   email         TEXT NOT NULL UNIQUE,
@@ -78,7 +76,7 @@ CREATE TABLE IF NOT EXISTS invoices (
   id         BIGSERIAL PRIMARY KEY,
   code       TEXT NOT NULL UNIQUE,
   seller_id  BIGINT NOT NULL REFERENCES sellers(id) ON DELETE CASCADE,
-  period     TEXT NOT NULL,                 -- e.g. 2026-11
+  period     TEXT NOT NULL,
   amount     NUMERIC(10, 2) NOT NULL,
   status     TEXT NOT NULL DEFAULT 'due' CHECK (status IN ('due', 'paid')),
   due_date   DATE NOT NULL,
@@ -106,12 +104,10 @@ CREATE TABLE IF NOT EXISTS admin_config (
   value JSONB NOT NULL
 );
 
--- Each store connects its own Telegram bot. The token is stored encrypted (AES-256-GCM).
 ALTER TABLE sellers ADD COLUMN IF NOT EXISTS bot_token_enc TEXT;
 ALTER TABLE sellers ADD COLUMN IF NOT EXISTS bot_username  TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS sellers_bot_username_key ON sellers (lower(bot_username));
 
--- Superseded by per-store bots (a customer's chat is now always with that store's own bot).
 DROP TABLE IF EXISTS bot_sessions;
 
 INSERT INTO admin_config (key, value) VALUES
@@ -124,11 +120,8 @@ INSERT INTO admin_config (key, value) VALUES
   ('telegram_alerts',  'true')
 ON CONFLICT (key) DO NOTHING;
 
-/* ------------------------- Procurement & stock ledger ------------------------- */
-
 ALTER TABLE products ADD COLUMN IF NOT EXISTS cost NUMERIC(10, 2) CHECK (cost IS NULL OR cost >= 0);
 
--- Every change to a product's stock, so the quantity is always explainable.
 CREATE TABLE IF NOT EXISTS stock_movements (
   id         BIGSERIAL PRIMARY KEY,
   product_id BIGINT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
@@ -180,8 +173,6 @@ CREATE TABLE IF NOT EXISTS purchase_order_items (
 );
 CREATE INDEX IF NOT EXISTS po_items_po_idx ON purchase_order_items(po_id);
 
-/* -------------------------------- Logistics -------------------------------- */
-
 CREATE TABLE IF NOT EXISTS couriers (
   id         BIGSERIAL PRIMARY KEY,
   seller_id  BIGINT NOT NULL REFERENCES sellers(id) ON DELETE CASCADE,
@@ -217,28 +208,19 @@ CREATE TABLE IF NOT EXISTS shipment_events (
 );
 CREATE INDEX IF NOT EXISTS shipment_events_idx ON shipment_events(shipment_id, created_at);
 
--- Opening balance for products that existed before the ledger (idempotent).
 INSERT INTO stock_movements (product_id, seller_id, delta, reason, ref)
 SELECT p.id, p.seller_id, i.quantity, 'initial', 'opening balance'
   FROM products p JOIN inventory i ON i.product_id = p.id
  WHERE i.quantity > 0 AND NOT EXISTS (SELECT 1 FROM stock_movements m WHERE m.product_id = p.id);
 
-/* ------------------------------ Product images ------------------------------ */
-
--- Stored in the database (resized client-side to ~1000px, capped at 2 MB) so there is no file storage to manage.
 ALTER TABLE products ADD COLUMN IF NOT EXISTS image_data       BYTEA;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS image_type       TEXT;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS image_updated_at TIMESTAMPTZ;
-
-/* ------------------------------ Profile pictures ------------------------------ */
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_data       BYTEA;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_type       TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_updated_at TIMESTAMPTZ;
 
-/* -------------------------------- Shop logos -------------------------------- */
-
--- The store's logo (JPEG). Also pushed to the store's Telegram bot as its profile picture.
 ALTER TABLE sellers ADD COLUMN IF NOT EXISTS logo_data       BYTEA;
 ALTER TABLE sellers ADD COLUMN IF NOT EXISTS logo_type       TEXT;
 ALTER TABLE sellers ADD COLUMN IF NOT EXISTS logo_updated_at TIMESTAMPTZ;

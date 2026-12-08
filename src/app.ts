@@ -13,7 +13,6 @@ import { sellerRouter } from "./routes/seller.ts"
 export function createApp() {
   const app = express()
   app.disable("x-powered-by")
-  // The frontend proxies /api/* to this server (same-origin cookies), so no CORS is needed.
   app.use(helmet())
   app.use(express.json({ limit: "100kb" }))
   app.use(cookieParser())

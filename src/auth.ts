@@ -36,7 +36,6 @@ export function clearSession(res: Response) {
   res.clearCookie(COOKIE, { path: "/" })
 }
 
-/** Loads the user from the cookie on every request (so suspensions/role changes apply immediately). */
 export async function loadUser(req: Request, _res: Response, next: NextFunction) {
   try {
     const token = req.cookies?.[COOKIE]
@@ -53,7 +52,6 @@ export async function loadUser(req: Request, _res: Response, next: NextFunction)
       if (user) req.user = user
     }
   } catch {
-    // invalid/expired token -> treated as anonymous
   }
   next()
 }

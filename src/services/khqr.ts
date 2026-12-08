@@ -8,11 +8,6 @@ const TTL_MS = 10 * 60 * 1000
 
 export const newPaymentReference = () => `PAY-${randomBytes(5).toString("hex").toUpperCase()}`
 
-/**
- * Creates a KHQR charge. In `mock` mode this returns a fake payload and the payment is
- * settled through POST /api/payments/:reference/simulate. For `live`, call the Bakong /
- * bank KHQR provider here and return the EMV QR string it generates.
- */
 export async function createKhqrCharge(input: {
   reference: string
   amount: number
@@ -23,5 +18,5 @@ export async function createKhqrCharge(input: {
     const qrPayload = `KHQR-MOCK|${input.reference}|${input.amount.toFixed(2)}|${input.currency ?? "USD"}`
     return { qrPayload, expiresAt }
   }
-  throw new Error("KHQR live mode is not implemented: plug your payment provider into services/khqr.ts")
+  throw new Error("KHQR live mode is not implemented. Add your payment provider in services/khqr.ts.")
 }

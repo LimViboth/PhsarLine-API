@@ -4,7 +4,6 @@ import { config } from "../config.ts"
 
 const key = Buffer.from(config.BOT_TOKEN_KEY, "hex")
 
-/** AES-256-GCM. Output format: v1.<iv>.<tag>.<ciphertext> (all base64url). */
 export function encrypt(plain: string): string {
   const iv = randomBytes(12)
   const cipher = createCipheriv("aes-256-gcm", key, iv)

@@ -4,7 +4,6 @@ import bcrypt from "bcryptjs"
 import { config } from "./config.ts"
 import { pool, tx } from "./db.ts"
 
-// Same demo catalogue the UI preview used, so the screens look familiar.
 const catalogue = [
   { name: "Khmer Cotton Krama Shirt", category: "Clothing", price: 18.5, stock: 42, tone: "from-rose-200 to-orange-100",
     description: "Breathable checked cotton shirt woven from traditional krama fabric. Relaxed fit, ideal for the hot season.",
@@ -12,7 +11,7 @@ const catalogue = [
   { name: "Phnom Penh Canvas Sneakers", category: "Shoes", price: 32, stock: 7, tone: "from-sky-200 to-indigo-100",
     description: "Lightweight canvas sneakers with a cushioned insole. Built for city walking and weekend markets.",
     sizes: ["38", "39", "40", "41", "42", "43"], colors: [{ name: "White", hex: "#f4f4f5" }, { name: "Black", hex: "#18181b" }] },
-  { name: "Silk Scarf — Angkor Pattern", category: "Accessories", price: 24, stock: 15, tone: "from-amber-200 to-yellow-100",
+  { name: "Angkor Pattern Silk Scarf", category: "Accessories", price: 24, stock: 15, tone: "from-amber-200 to-yellow-100",
     description: "Hand-finished silk scarf printed with an Angkor-inspired motif. Soft, light and gift-ready.",
     sizes: ["One size"], colors: [{ name: "Gold", hex: "#ca8a04" }, { name: "Teal", hex: "#0f766e" }, { name: "Plum", hex: "#86198f" }] },
   { name: "Leather Crossbody Bag", category: "Bags", price: 45, stock: 0, tone: "from-stone-300 to-amber-100",
